@@ -2,9 +2,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pid
 
-setpoint = 50.0
-p = 0
-i = 0
+setpoint = 50
+p = 0.1
+i = 0.1
 d = 0.01
 time = 0.01
 steps = 2000
@@ -35,34 +35,74 @@ steps = 2000
 #            i = i_val
 
 #gradient descent:
-pid1 = pid.pidController(p, i ,d)
-measured = 0
+#simulate system
+def simulate(p, i, d, setpoint=50, steps=2000, dt=0.01):
+    controller = pid.pidController(p, i, d)
+    measured = 0.0
+    errors, measurements = [], []
+    for _ in range(steps):
+        output = controller.compute(setpoint, measured, dt)
+        measured += (output - measured) * dt
+        measurements.append(measured)
+        errors.append(setpoint - measured)
+    return errors, measurements
 
+def loss(p, i, d, setpoint=50):
+    errors, measurements = simulate(p, i, d, setpoint)
+    ise       = sum(e**2 for e in errors) / len(errors)
+    overshoot = sum(max(m - setpoint, 0)**2 for m in measurements)
+    return ise + 1.25 * overshoot
 
+def gradients(p, i, d, eps=1e-2):
+    base = loss(p, i, d)
+    return (
+        (loss(p + eps, i, d) - base) / eps,
+        (loss(p, i + eps, d) - base) / eps,
+        (loss(p, i, d + eps) - base) / eps,
+    )
 
-print('P:', p, '\nI:', i, '\nD:', d)
+lr = 0.0001
+loss_history = []
 
-measured = 0
+for epoch in range(320):
+    current_loss = loss(p, i, d)
+    loss_history.append(current_loss)
+    
+    dp, di, dd = gradients(p, i, d)
+    
+    p -= lr * dp
+    i -= lr * di 
+    d -= lr * dd 
+    
+    # Clamp — negative gains destabilize the system
+    p = max(p, 0.0)
+    i = max(i, 0.0)
+    d = max(d, 0.0)
+    
+    p = min(p, 20)
+    i = min(i, 5)
+    d = min(d, 2)
+    if epoch % 20 == 0:
+        print(f"Epoch {epoch:3d} | Loss: {current_loss:.4f} | P={p:.4f} I={i:.4f} D={d:.4f}")
 
+print(f"\nFinal gains → P={p:.4f}, I={i:.4f}, D={d:.4f}")
 
+pid_final = pid.pidController(p, i, d)
+measured  = 0.0
 times, measurements, errors = [], [], []
 pout, iout, dout = [], [], []
-for x in range(steps):
-    output = pid1.compute(setpoint, measured, time)
-    a = pid1.getP(setpoint, measured, time)
-    b = pid1.getI(setpoint, measured, time)
-    c = pid1.getD(setpoint, measured, time)
-    measured += (output - measured) * time
 
-    pout.append(a)
-    iout.append(b)
-    dout.append(c)
+for x in range(steps):
+    output = pid_final.compute(setpoint, measured, time)
+    a = pid_final.getP(setpoint, measured, time)
+    b = pid_final.getI(setpoint, measured, time)
+    c = pid_final.getD(setpoint, measured, time)
+    measured += (output - measured) * time
+    pout.append(a); iout.append(b); dout.append(c)
     times.append(x * time)
     measurements.append(measured)
     errors.append(setpoint - measured)
-
-
-
+    
 plt.subplot(2,3,1)
 plt.axhline(setpoint, linestyle='dashed', color = 'r')
 
